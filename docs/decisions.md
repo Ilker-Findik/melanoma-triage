@@ -94,7 +94,7 @@ C_fair scored below the model that used no image. Useless features would leave i
 
 **Consequences.**
 - Good: embeddings are computed once and cached, the trees retrain in minutes, and CPU serving is feasible.
-- Good: a general lesson came out of the failure (see [what-failed.md](what-failed.md#fine-tuning-the-backbone-in-stage-1)).
+- Good: a general lesson came out of the failure (see [what-failed.md](what-failed.md#3-fine-tuning-the-backbone-in-stage-1)).
 - Bad: how much of the loss comes from fine-tuning itself, and how much from the stacking design, was not isolated. The cleanest test, frozen embedding alone against fine-tuned image alone, was not run.
 
 **Confirmation.** LightGBM settings: 400 trees, learning rate 0.05, 31 leaves, column subsampling 0.3 because embedding dimensions are correlated, at least 50 samples per leaf to prevent leaves made of a handful of positives, and no class weighting.

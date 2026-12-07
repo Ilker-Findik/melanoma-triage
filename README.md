@@ -19,7 +19,7 @@
 | **Question** | How much of an expensive 3D imaging device's signal survives in an ordinary photograph? |
 | **Answer** | Once the photograph is available, the device's 33 measurements add less than 0.005 pAUC. The paired 95% interval is [−0.0054, +0.0040] over 401,059 lesions. |
 | **External check** | One submission per arm to the hidden ISIC 2024 test set. My cross-validation said 0.1630; the public test said 0.16359. |
-| **Stage 1** (photo + 4 fields) | ROC-AUC 0.954 on 401,059 lesions. At 99% sensitivity, review workload drops by 57%. |
+| **Stage 1** (photo + 4 fields) | Cross-validated ROC-AUC 0.954 on 401,059 lesions. At 99% sensitivity, review workload drops by 57%. |
 | **Stage 2** (dermoscopy) | ROC-AUC 0.951 [0.924, 0.972] on an independent cohort of 12,345 images from four Turkish institutions. |
 | **Deployment** | Both stages run behind one HTTP service on a single ARM CPU core, with no GPU and a 5 GiB memory limit. |
 
@@ -46,7 +46,7 @@ Deeper records: [decision log](docs/decisions.md) · [evaluation and audits](doc
 
 The project started as a cost question and became a measurement question.
 
-3D total-body photography systems such as the Canfield VECTRA WB360 image a patient's whole skin and produce dozens of geometric and colour measurements for every lesion. They are expensive and available in few centres. The question I was given was blunt: *the device is costly, so take every feature we can get without it. How good can we be?*
+3D total-body photography systems such as the Canfield VECTRA WB360 image a patient's whole skin and produce dozens of geometric and colour measurements for every lesion. Such a device is expensive. The question I was given was blunt: *the device is costly, so take every feature we can get without it. How good can we be?*
 
 I restated it as a quantity that can be measured: **the device's added value once an ordinary photograph is already available.** Everything else in this repository follows from treating that as a measurement and not an opinion.
 
@@ -56,7 +56,7 @@ Five constraints shaped the design. Each one ruled out a common default.
 |---|---|---|
 | Class balance | 393 malignant in 401,059 lesions (0.098%) | Accuracy is meaningless here. The headline metric is pAUC above 80% sensitivity. |
 | Lesions per patient | about 385 | Every split, interval and bootstrap is grouped by patient. |
-| Serving hardware | one ARM core, no GPU, 5 GiB | A frozen backbone, cached embeddings, ONNX and a single inference slot. |
+| Serving hardware | one ARM core, no GPU, 5 GiB | ONNX Runtime, lazy loading, and one inference slot instead of more workers. |
 | Input in the field | an uncalibrated phone photograph | Absolute lesion size has to come from outside the image. |
 | Claims | must survive someone else's test | One submission per arm, and intervals on differences, not on single models. |
 
@@ -72,24 +72,24 @@ The system has two stages because one camera cannot answer both clinical questio
 
 ```mermaid
 flowchart TB
-    P["Phone photograph"] --> G1{"Out-of-domain gate<br/>CLIP, zero-shot"}
-    Q["Age · sex · body site · diameter"] --> L
-    G1 -->|not skin| X["Refused: HTTP 422"]
-    G1 -->|skin| E
     subgraph S1["Stage 1 · screening"]
         direction LR
         E["PanDerm ViT-L, frozen<br/>1024-d embedding"] --> L["LightGBM, 5 folds<br/>embedding + 11 clinical columns"]
         L --> C["Platt calibration<br/>one global monotone map"]
         C --> T["Three-tier referral decision<br/>thresholds measured on phone photos"]
     end
-    T -->|"flagged: dermoscopy taken"| D["Dermoscopic image"]
-    D --> G2{"Out-of-domain gate"}
-    G2 -->|not skin| X
-    G2 -->|skin| F
     subgraph S2["Stage 2 · melanoma grading"]
         direction LR
         F["PanDerm ViT-L, partially fine-tuned<br/>ONNX Runtime"] --> S["Score 1 to 10<br/>calibrated probability<br/>operating point"]
     end
+    P["Phone photograph"] --> G1{"Out-of-domain gate<br/>CLIP, zero-shot"}
+    Q["Age · sex · body site · diameter"] --> L
+    G1 -->|not skin| X["Refused: HTTP 422"]
+    G1 -->|skin| E
+    T -->|"flagged: dermoscopy taken"| D["Dermoscopic image"]
+    D --> G2{"Out-of-domain gate"}
+    G2 -->|not skin| X
+    G2 -->|skin| F
 ```
 
 **Stage 1 screens.** A phone photograph passes through a frozen PanDerm ViT-L, a dermatology foundation model, and becomes a 1024-dimensional embedding. Four clinical fields (age, sex, body site, diameter) become 11 one-hot columns. LightGBM scores the combined vector, Platt scaling calibrates the score, and two thresholds turn it into a three-tier referral decision. The response never contains a raw probability.
@@ -134,7 +134,7 @@ The figure reads in four steps.
 1. **The null is narrow.** On top of the image, the device adds −0.0003 [−0.0054, +0.0040]. This is an equivalence statement, not a failure to find a difference: if the device adds anything, it is less than 0.005. The other two metrics agree (pAUC@88 [−0.0058, +0.0026]; ROC-AUC [−0.0042, +0.0060]).
 2. **The device's signal is real but redundant.** Without the image, the same 33 measurements add +0.0438. The information exists; the photograph already carries it.
 3. **The relationship is asymmetric.** The image still adds +0.0111 on top of the device, and that interval excludes zero. The image subsumes the device; the reverse does not hold.
-4. **One column is the exception.** Recorded diameter adds +0.0198 even when the image is present. The reason is physical. An uncalibrated photograph has no absolute scale: even a perfect segmentation mask correlates with true size at only ρ = 0.19 (p = 0.31). This is an information limit, not a capacity limit, and it became the design principle: **clinical fields exist to supply what the image physically cannot contain, not to repeat what it already shows.**
+4. **One column is the exception.** Recorded diameter adds +0.0198 even when the image is present. The reason is physical. An uncalibrated photograph has no absolute scale: even a perfect segmentation mask correlates with the recorded diameter at only ρ = 0.19 (p = 0.31). This is an information limit, not a capacity limit, and it became the design principle: **clinical fields exist to supply what the image physically cannot contain, not to repeat what it already shows.**
 
 **A claim I did not make.** Arm A beats the device-only tabular baseline on pAUC@80 (+0.0114) and on ROC-AUC (+0.0147). On pAUC@88 the interval includes zero (+0.0100 [−0.0002, +0.0223]). So the honest wording is "at least as good as the device, probably slightly better". "The phone beats the device" is not claimed anywhere.
 
@@ -166,7 +166,7 @@ Every design decision below was settled by a measurement, and several go against
 | # | Decision | Default I did not take | Deciding evidence |
 |---|---|---|---|
 | 1 | Headline metric is pAUC@80 | accuracy, or ROC-AUC alone | A model that calls everything benign scores 99.902% accuracy. |
-| 2 | Patient-grouped splits everywhere | random lesion splits | About 385 lesions per patient; a random split teaches the model the patient. |
+| 2 | Patient-grouped splits everywhere | random lesion splits | About 385 lesions per patient share one patient's skin, camera and session. |
 | 3 | Frozen backbone + LightGBM in Stage 1 | fine-tune the ViT | Every fine-tuned setup scored lower: −0.0399 [−0.0559, −0.0252]. |
 | 4 | Fine-tuning in Stage 2 | keep it frozen | 5,479 positives instead of 393. No frozen arm was run there, so "fine-tuning wins" is not claimed. |
 | 5 | Four clinical fields only | a 14-field questionnaire, hand-crafted ABCD features | Morphometry added +0.0037 against the embedding's +0.0289; diameter adds +0.0198 even with the image. |
@@ -187,7 +187,7 @@ Every design decision below was settled by a measurement, and several go against
 
 In medical imaging a high score is easy to produce; showing that it comes from the model's skill is the hard part. Five practices did that work, and the [evaluation record](docs/evaluation.md) documents each one.
 
-**First practice: patients, not lesions, are the unit.** Splits, bootstraps and subgroup intervals are all grouped by patient. With about 385 lesions per patient, anything else would measure memory of the patient.
+**First practice: patients, not lesions, are the unit.** Splits, bootstraps and subgroup intervals are all grouped by patient. With about 385 lesions per patient, anything else would let the model score patients it had already seen.
 
 **Second practice: a difference gets its own interval.** Early on I read two overlapping marginal intervals as "no difference". That was the wrong test. When two models are scored on the same data, the comparison is paired and the difference needs its own interval. Corrected, a contribution I had dismissed turned out to be real (+0.0037 [+0.0008, +0.0070]). Every comparison since then is paired.
 
@@ -214,7 +214,7 @@ The last gate caught a real bug. The first version of the robustness script call
 
 **Removing a shortcut from the feature list does not remove it.** Capture mode was never given to any model, yet it resurfaced four times: in ranking (0.9390 vs 0.9674, non-overlapping intervals), in calibration, in thresholds, and in all three arms. The model learns it from the image itself. The conclusion is to measure shortcuts, not just delete them.
 
-An independent tool reached the same split. Under PROBAST+AI, the **analysis domain is clean on seven of seven signalling questions**. The overall verdict is still "high risk of bias", and that comes from the dataset. The worst item is partial verification: only 0.27% of ISIC 2024 lesions have a histopathology path.
+An independent tool separates the same two sources of risk. Under PROBAST+AI, the **analysis domain is clean on seven of seven signalling questions**. The overall verdict is still "high risk of bias", and that comes from the dataset. The worst item is partial verification: only 0.27% of ISIC 2024 lesions have a histopathology path.
 
 ---
 
@@ -226,11 +226,11 @@ The final architecture was not designed up front; it is what remained after seve
 
 **A dataset that could not answer the question.** On PAD-UFES-20 the fused model reached ROC-AUC 0.902, but on melanoma alone it scored 0.646 [0.555, 0.729]: the evaluated cohort held 51 melanomas, and 77% of its malignancies were basal cell carcinoma. The aggregate hid the failure. No architecture could fix it, so the work moved to ISIC 2024.
 
-**Fine-tuning the backbone in Stage 1.** Two designs were tried and both lost to the frozen backbone. The second scored *below* a model that used no image at all, which useless features cannot do. The cause was diagnosed: five fold models had learned five unrelated embedding spaces (cosine similarity 0.28 to 0.37 between fold means, against 0.999 for the frozen arm). The lesson was general: **predictions stack, representations do not.**
+**Fine-tuning the backbone in Stage 1.** Two designs were tried and both lost to the frozen backbone. The second scored *below* a model that used no image at all. Useless features would have left it near that baseline, so these actively misled the model. The cause was diagnosed: five fold models had learned five unrelated embedding spaces (cosine similarity 0.28 to 0.37 between fold means, against 0.999 for the frozen arm). The lesson was general: **predictions stack, representations do not.**
 
 **INT8 quantisation.** It was faster and the AUC difference was not significant. It was rejected because the user-facing risk tier changed for 3.7% of images.
 
-**An earlier study's number.** A previous study on the same dermoscopy pool reported ROC-AUC 0.9491. The pool contained 1,132 duplicate groups, and 37 of them spanned two different patient IDs, which even patient-grouped splits cannot catch. After de-duplication and a tighter split, the number fell to 0.9319. I report the lower, correct number.
+**An earlier number.** An earlier project on the same dermoscopy pool reported ROC-AUC 0.9491. It had not used the pool's own duplicate list (1,132 groups, 37 of them spanning two different patient IDs, which even patient-grouped splits cannot catch), and it had not grouped its splits by patient. With the duplicates cleaned and patient-grouped folds, the same pool gave 0.9319, a drop of 0.017. I report the lower, correct number.
 
 <p align="center">
   <img src="assets/frozen-vs-finetune.png" width="820" alt="Frozen backbone versus fine-tuning: what was measured and what was not">
@@ -251,7 +251,7 @@ Eight synthetic degradations were applied to 30,393 lesions (all 393 positives) 
 </p>
 
 - **The damage order is light ≫ JPEG > blur ≈ rotation.** Severe darkening costs 56.3% of pAUC; a 15° rotation has no demonstrable effect.
-- **Over-exposure is worse than darkening.** The first test only darkened images, a gap noticed while writing the report. A follow-up on a local set of 1,193 lesions (all 393 positives) closed it: 1.6× brightening costs −0.0559 ROC-AUC, while 0.5× darkening costs −0.0207. The mechanism is clipping: a saturated pixel cannot be recovered, a darkened one can.
+- **Over-exposure hurts more than moderate darkening.** The first test only darkened images, a gap noticed while writing the report. A follow-up on a local set of 1,193 lesions (all 393 positives) closed it: 1.6× brightening costs −0.0559 ROC-AUC, while 0.5× darkening costs −0.0207. The mechanism is clipping: a saturated pixel cannot be recovered, a darkened one can.
 - **This is a lower bound.** The degradations are synthetic, applied one at a time, and applied to calibrated 15 mm crops. A real phone produces them together, through different optics.
 
 I did not add a quality gate to the service. Light and compression became stated conditions of use in the interface and the model card. In severe low light, even the tabular-only fallback performs poorly, so a fallback would not have rescued those cases.
@@ -386,12 +386,13 @@ Seven rules came out of mistakes made during this project, and each one is now a
 
 The retrospective work has reached its limit: the remaining questions need data collected for the purpose. A follow-up research proposal has been prepared at Erciyes University for a multi-centre, prospective validation in dermatology clinics. In that study, the same lesions are imaged with more than one device, photographs carry a scale reference, and histopathology is the reference standard.
 
-That design targets the open items in [section 10](#10-what-is-not-claimed):
+That design targets three open items in [section 10](#10-what-is-not-claimed):
 
 - thresholds and calibration fitted on the deployment population, not on a public dataset;
 - diameter measured from a scale reference in the frame, not typed in;
-- end-to-end sensitivity of the two stages together;
-- the gap between the five-fold model and what runs in production.
+- end-to-end sensitivity of the two stages together.
+
+One open item needs engineering rather than new data: measuring the single fold model that runs in production.
 
 ---
 
