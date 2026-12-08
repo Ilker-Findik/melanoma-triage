@@ -421,6 +421,6 @@ Lesion images in the figures come from these datasets and remain subject to thei
 
 **İlker Fındık**, Computer Engineering, Erciyes University. Computer vision and machine learning.
 
-[LinkedIn](https://www.linkedin.com/in/ilker-f%C4%B1nd%C4%B1k-ab06742b6/) · [GitHub](https://github.com/Ilker-Findik) · [Kaggle](https://kaggle.com/ilkerfindik) · [Live demo](https://melanom.ilkerfindik.com)
+[LinkedIn](https://www.linkedin.com/in/ilkerfindik/) · [GitHub](https://github.com/Ilker-Findik) · [Kaggle](https://kaggle.com/ilkerfindik) · [Live demo](https://melanom.ilkerfindik.com)
 
 <sub>This is a research prototype, not a medical device. It must not be used for medical decisions.</sub>
